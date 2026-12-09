@@ -83,7 +83,7 @@ Solution:
 #### Problem: "AI decision error"
 
 Solution:
-- Verify ANTHROPIC_API_KEY is correct
+- Verify GEMINI_API_KEY is correct
 - Check API key has credits
 - Check internet connection
 - Review error message for details

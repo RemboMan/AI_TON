@@ -1,6 +1,6 @@
 # TON AI Trading Bot
-**#ВНИМАНИЕ! ПРОДАЖА ТОКЕНОВ В РАЗРАБОТКЕ, НА ДАННЫЙ МОМЕНТ ФУНКЦИЯ НЕ РАБОТАЕТ ПОЛНОСТЬЮ!!!**
-**#ВНИМАНИЕ! ТРЕБУЕТСЯ СМЕНА АПИ ИИ ПРОВАЙДЕРА, ТЕКУЩИЙ НЕ РАБОТАЕТ ПОЛНОСТЬЮ, EXIT-SCAM WARNING!!!**
+**Продажа токенов: исправлен формат транзакций; реальный обмен после исправления ещё не подтверждён.**
+**API: Google AI Studio, Gemini 3.5 Flash-Lite; получение ответа проверено.**
 
 🤖 Автономный AI-бот для торговли токенами в TON экосистеме
 
@@ -13,14 +13,14 @@
 
 ## 🎯 Возможности
 
-- 🤖 **AI-управление**: Claude Sonnet 4.5 принимает торговые решения
+- 🤖 **AI-управление**: Gemini 3.5 Flash-Lite принимает торговые решения
 - 💱 **DEX интеграция**: Реальные swap на DeDust
 - 📊 **Мониторинг рынка**: Реальные данные с DEX
-- 💰 **Покупка и продажа**: AI может покупать токены и продавать их с прибылью
+- 💰 **Покупка и продажа**: Поддержка TON → jetton и jetton → TON на DeDust
 - 📝 **История сделок**: Полное логирование всех операций
 - 🔧 **Настраиваемость**: Гибкие параметры торговли
 - 🛡️ **Безопасность**: Режим симуляции по умолчанию, приватные ключи в .env
-- ⚡ **Kiro.cheap API**: Быстрый доступ к Claude через оптимизированный endpoint
+- ⚡ **Google AI Studio API**: Прямое подключение к Gemini API
 
 ## 🚀 Быстрый старт
 
@@ -45,13 +45,13 @@ cp .env.example .env
 
 Заполните:
 - `WALLET_MNEMONIC` - 24 слова seed-фразы
-- `ANTHROPIC_API_KEY` - API ключ от Kiro.cheap (sk-aw-...)
+- `GEMINI_API_KEY` - API ключ Google AI Studio
 - `ENABLE_REAL_TRADING` - false (симуляция) или true (реальные сделки)
 
 ### 3. Проверка
 
 ```bash
-python test_setup.py
+python -m unittest discover -s tests -v
 ```
 
 ### 4. Запуск
@@ -72,8 +72,7 @@ AI_TON/
 ├── config.py            # Конфигурация
 ├── trade_logger.py      # Логирование
 ├── cli.py               # CLI интерфейс
-├── test_setup.py        # Проверка настройки
-├── test_trading.py      # Тест торговли
+├── tests/               # Автономные тесты Gemini и формата транзакций
 ├── check_balance.py     # Проверка баланса
 ├── view_markets.py      # Просмотр рынков
 ├── requirements.txt     # Зависимости
@@ -95,9 +94,9 @@ python cli.py run        # Запустить бота
 
 ```env
 # AI Configuration
-ANTHROPIC_API_KEY=sk-aw-your_key_here
-ANTHROPIC_BASE_URL=https://api.kiro.cheap
-ANTHROPIC_MODEL=claude-sonnet-4-5-20250514
+GEMINI_API_KEY=your_google_ai_studio_key
+GEMINI_TIMEOUT=30
+GEMINI_MODEL=gemini-3.5-flash-lite
 
 # Trading Configuration
 MIN_TRADE_AMOUNT=0.1          # Минимальная сумма сделки (TON)
@@ -107,6 +106,16 @@ ENABLE_REAL_TRADING=false     # Реальная торговля (true/false)
 ```
 
 ⚠️ **ВАЖНО**: По умолчанию бот работает в режиме **симуляции**. Для реальных сделок установите `ENABLE_REAL_TRADING=true`
+
+Продажа получает jetton vault из DeDust Factory и использует payload Jetton Vault
+(`0xe3a0d482`). Котировка запрашивается у пула через `estimate_swap_out`;
+при ошибке котировки отправка отменяется. `SLIPPAGE_BPS=100` задаёт допуск 1%,
+`SWAP_DEADLINE_SECONDS=300` — срок действия обмена в секундах.
+
+Статус `submitted` означает отправку транзакции, а не подтверждение обмена.
+Балансы обновляются из сети; количество полученных токенов не оценивается по
+сумме покупки. Тесты проверяют формат сообщений без перевода средств;
+успешная продажа в mainnet ими не подтверждается.
 
 ## 📊 Как это работает
 
@@ -146,16 +155,16 @@ MIT License - см. [LICENSE](LICENSE)
 
 - [TON Documentation](https://ton.org/docs)
 - [DeDust Docs](https://docs.dedust.io)
-- [Anthropic API](https://docs.anthropic.com)
+- [Gemini API](https://ai.google.dev/gemini-api/docs)
 - [pytoniq](https://github.com/yungwine/pytoniq)
 
 ## 📈 Roadmap
 
 - [x] Реализация реальных swap транзакций (DeDust)
-- [x] Интеграция с Kiro.cheap API
+- [x] Интеграция с Google AI Studio API
 - [x] Режим симуляции для безопасного тестирования
 - [x] Покупка токенов (TON → Token)
-- [0000] Продажа токенов (Token → TON) **#ВНИМАНИЕ! ПРОДАЖА ТОКЕНОВ В РАЗРАБОТКЕ, НА ДАННЫЙ МОМЕНТ ФУНКЦИЯ НЕ РАБОТАЕТ ПОЛНОСТЬЮ!!!**
+- [ ] Подтверждение продажи (Token → TON) реальной сделкой после исправления payload
 - [x] Автоматический расчет slippage (1%)
 - [x] Поддержка 6 токенов (USDT, STON, DUST, wsTON, GOMINING)
 - [ ] Арбитраж между пулами

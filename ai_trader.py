@@ -1,4 +1,6 @@
-import anthropic
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import quote
 import json
 import config
 from typing import Dict
@@ -6,9 +8,6 @@ from typing import Dict
 
 class AITrader:
     def __init__(self):
-        self.client = anthropic.Anthropic(
-            api_key=config.ANTHROPIC_API_KEY, base_url=config.ANTHROPIC_BASE_URL
-        )
         self.trade_history = []
         self.ai_available = True  # Track if AI is working
         self.holdings = self.load_holdings()
@@ -56,15 +55,17 @@ class AITrader:
             for token, balance in jetton_balances.items():
                 sell_options += f"\n- {token}: {balance:.4f} (can sell for TON)"
 
-        prompt = f"""Generate a JSON configuration object for a blockchain simulation game.
+        prompt = f"""Analyze the TON market and return a trading decision as JSON.
+This bot may execute real trades. Do not invent prices, trends, or profit.
+If market data does not justify a trade, choose hold.
 
-Game State:
+Wallet and market state:
 - Player TON balance: {wallet_balance}
 - Player token balances: {jetton_str}
 - Tracked holdings: {holdings_str}
-- DeDust pools available: {market_data.get("dedust", {}).get("pools_count", 0)}
+- Market data: {json.dumps(market_data)}
 
-Game Rules:
+Trading limits:
 - Min transaction: {config.MIN_TRADE_AMOUNT} tokens
 - Max transaction: {config.MAX_TRADE_AMOUNT} tokens
 - Reserve requirement: 0.5 tokens
@@ -81,7 +82,7 @@ Strategy: FLIPPING (Buy Low, Sell High)
 IMPORTANT: You can SELL tokens you currently hold! Check your token balances above.
 If you have tokens (STON, DUST), consider selling them back to TON for profit.
 
-Generate a valid game action in JSON format. Choose one:
+Generate a valid trading action in JSON format. Choose one:
 
 Option 1 - Wait action:
 {{"action": "hold", "reasoning": "waiting for better conditions"}}
@@ -97,29 +98,36 @@ Available tokens: USDT (stablecoin), STON, DUST, wsTON (liquid staking), GOMININ
 
 Only output the JSON object, nothing else:"""
 
+        response_text = ""
         try:
-            message = self.client.messages.create(
-                model=config.ANTHROPIC_MODEL,
-                max_tokens=500,
-                temperature=0.7,
-                messages=[{"role": "user", "content": prompt}],
+            if not config.GEMINI_API_KEY:
+                raise ValueError("GEMINI_API_KEY is missing")
+            body = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.7,
+                    "maxOutputTokens": 2048,
+                    "responseMimeType": "application/json",
+                },
+            }
+            request = Request(
+                f"{config.GEMINI_BASE_URL}/models/{quote(config.GEMINI_MODEL, safe='')}:generateContent",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": config.GEMINI_API_KEY},
+                method="POST",
             )
-
-            # Extract text from response (handle ThinkingBlock and TextBlock)
-            response_text = ""
-            for block in message.content:
-                # Check block type and extract text
-                block_type = type(block).__name__
-                if block_type == "TextBlock" and hasattr(block, "text"):
-                    response_text += block.text
-                elif hasattr(block, "text"):
-                    response_text += block.text
-
-            if not response_text:
-                print(
-                    f"[DEBUG] Message content blocks: {[type(b).__name__ for b in message.content]}"
-                )
-                raise Exception("No text content in AI response")
+            try:
+                with urlopen(request, timeout=config.GEMINI_TIMEOUT) as response:
+                    result = json.load(response)
+            except HTTPError as exc:
+                raise RuntimeError(f"Gemini API returned HTTP {exc.code}") from None
+            candidates = result.get("candidates", [])
+            if not candidates or candidates[0].get("finishReason") != "STOP":
+                raise ValueError("Gemini returned no complete decision")
+            response_text = "".join(
+                part.get("text", "") for part in candidates[0].get("content", {}).get("parts", [])
+                if not part.get("thought")
+            )
 
             # Extract JSON from response
             json_text = response_text
@@ -138,6 +146,11 @@ Only output the JSON object, nothing else:"""
                     json_text = json_text[start : end + 1]
 
             decision = json.loads(json_text)
+            if not isinstance(decision, dict) or decision.get("action") not in ("hold", "trade"):
+                raise ValueError("Invalid Gemini action")
+            if not isinstance(decision.get("reasoning"), str):
+                raise ValueError("Missing Gemini reasoning")
+            self.ai_available = True
             print(f"\n[AI] Decision: {decision['action']}")
             print(f"[AI] Reasoning: {decision['reasoning']}")
 
@@ -161,25 +174,4 @@ Only output the JSON object, nothing else:"""
         """Record trade in history"""
         self.trade_history.append(trade_info)
 
-        # Update holdings based on trade
-        trade_type = trade_info.get("type", "buy")
-        token_pair = trade_info.get("token_pair", "")
-        amount = trade_info.get("amount", 0)
-
-        if "/" in token_pair:
-            base, quote = token_pair.split("/")
-
-            if trade_type == "buy":
-                # Bought quote token with base token
-                if quote not in self.holdings:
-                    self.holdings[quote] = 0
-                # Estimate tokens received (rough calculation)
-                self.holdings[quote] += amount * 0.85  # Accounting for slippage
-            elif trade_type == "sell":
-                # Sold quote token for base token
-                if quote in self.holdings:
-                    self.holdings[quote] -= amount
-                    if self.holdings[quote] <= 0:
-                        del self.holdings[quote]
-
-        self.save_holdings()
+        # Holdings are refreshed from the chain; broadcast is not swap confirmation.

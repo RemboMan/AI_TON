@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 from pytoniq import LiteBalancer, WalletV5R1
 from pytoniq_core import Address
 import config
@@ -207,7 +208,10 @@ class TonWallet:
                 f"Insufficient balance: {balance:.4f} TON (need {amount + gas_reserve:.4f} TON)"
             )
 
-        amount_nano = int(amount * 1e9)
+        raw_amount = Decimal(str(amount)) * 1_000_000_000
+        if not raw_amount.is_finite() or raw_amount <= 0 or raw_amount != raw_amount.to_integral_value():
+            raise ValueError("Transaction amount must be positive and representable in nanotons")
+        amount_nano = int(raw_amount)
         dest_address = Address(destination)
 
         await self.wallet.transfer(

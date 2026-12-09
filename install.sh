@@ -44,7 +44,7 @@ if [ ! -f ".env" ]; then
     echo ""
     echo "⚠️  IMPORTANT: Edit .env file and add your credentials!"
     echo "   - WALLET_MNEMONIC (24 words)"
-    echo "   - ANTHROPIC_API_KEY"
+    echo "   - GEMINI_API_KEY"
 else
     echo "⚠️  .env file already exists"
 fi
@@ -54,6 +54,6 @@ echo "✅ Installation complete!"
 echo ""
 echo "Next steps:"
 echo "1. Edit .env file with your credentials"
-echo "2. Run: python test_setup.py"
+echo "2. Run: python -m unittest discover -s tests -v"
 echo "3. Run: python main.py"
 echo ""

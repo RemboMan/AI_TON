@@ -20,8 +20,8 @@ class TonAIBot:
     async def initialize(self):
         """Initialize all components"""
         print("Initializing TON AI Trading Bot...")
-        print(f"API: {config.ANTHROPIC_BASE_URL}")
-        print(f"Model: {config.ANTHROPIC_MODEL}")
+        print(f"API: {config.GEMINI_BASE_URL}")
+        print(f"Model: {config.GEMINI_MODEL}")
         print(
             f"Real Trading: {'ENABLED' if config.ENABLE_REAL_TRADING else 'DISABLED (Simulation)'}"
         )
@@ -51,6 +51,8 @@ class TonAIBot:
                 for token, balance in jetton_balances.items():
                     print(f"          {token}: {balance:.4f}")
 
+            self.ai_trader.holdings = dict(jetton_balances)
+
             # Check if balance is valid
             if ton_balance <= 0:
                 print("[!] TON balance is 0 or unavailable, skipping cycle")
@@ -66,8 +68,8 @@ class TonAIBot:
 
             # AI makes decision (pass all balances)
             print("[AI] Analyzing market...")
-            decision = self.ai_trader.make_decision(
-                ton_balance, market_overview, jetton_balances
+            decision = await asyncio.get_running_loop().run_in_executor(
+                None, self.ai_trader.make_decision, ton_balance, market_overview, jetton_balances
             )
 
             if decision.get("ai_failed"):
@@ -88,10 +90,12 @@ class TonAIBot:
                         "token_pair": decision.get("token_pair"),
                         "amount": decision.get("amount"),
                         "balance_before": ton_balance,
+                        "status": "submitted" if config.ENABLE_REAL_TRADING else "simulated",
                     }
                     self.ai_trader.record_trade(trade_record)
                     self.trade_logger.log_trade(trade_record)
-                    print("[OK] Trade executed successfully")
+                    print("[OK] Transaction submitted; swap outcome is not yet confirmed"
+                          if config.ENABLE_REAL_TRADING else "[OK] Trade simulated")
                 else:
                     print("[X] Trade failed")
             elif decision["action"] == "hold":
