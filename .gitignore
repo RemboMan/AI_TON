@@ -18,3 +18,6 @@ trades.json
 .claude/
 holdings.json
 .ruff_cache/
+/sell-report.txt
+/sale-test-report.txt
+/gas-estimate-report.txt

@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -65,10 +66,15 @@ class SellTests(unittest.IsolatedAsyncioTestCase):
             wallet=SimpleNamespace(address=OWNER),
             client=SimpleNamespace(run_get_method=AsyncMock(), get_account_state=AsyncMock()),
             send_transaction=AsyncMock(),
+            estimate_sale_gas=AsyncMock(return_value=SimpleNamespace(
+                attached_nano=35_000_000, forward_nano=20_000_000,
+                wallet_fee_nano=2_000_000, trace_fee_nano=8_000_000)),
         )
         self.dex = DEXHandler(self.wallet)
+        self.dex.get_dedust_vault = AsyncMock(return_value=VAULT.to_str())
 
     async def test_vault_is_resolved_from_factory(self):
+        self.dex.get_dedust_vault = DEXHandler.get_dedust_vault.__get__(self.dex, DEXHandler)
         self.wallet.client.run_get_method.return_value = [addr_slice(VAULT)]
         self.wallet.client.get_account_state.return_value = SimpleNamespace(state=SimpleNamespace(type_='active'))
         self.assertEqual(await self.dex.get_dedust_jetton_vault(MASTER), VAULT.to_str())
@@ -105,7 +111,9 @@ class SellTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.load_address(), VAULT)
         self.assertEqual(data.load_address(), OWNER)
         self.assertEqual(data.load_uint(1), 0)
-        self.assertEqual(data.load_coins(), config.FORWARD_GAS)
+        self.assertEqual(data.load_coins(), 20_000_000)
+        self.assertEqual(call['amount'], Decimal('0.035'))
+        self.assertIs(call['gas_estimate'], self.wallet.estimate_sale_gas.return_value)
         self.assertEqual(data.load_uint(1), 1)
         self.assertEqual(data.load_ref().begin_parse().load_uint(32), JETTON_SWAP)
 

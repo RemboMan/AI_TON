@@ -1,8 +1,10 @@
 import asyncio
+import time
 from decimal import Decimal
 from pytoniq import LiteBalancer, WalletV5R1
 from pytoniq_core import Address
 import config
+from gas_estimator import estimate_jetton_sale, raw_address
 
 
 class TonWallet:
@@ -60,6 +62,12 @@ class TonWallet:
                 else:
                     print(f"[X] Failed to connect after {max_retries} attempts: {e}")
                     raise
+
+    async def connect_readonly(self, address):
+        """Load a public W5 wallet without deriving or using signing keys."""
+        self.client = LiteBalancer.from_mainnet_config(trust_level=2)
+        await self.client.start_up()
+        self.wallet = await WalletV5R1.from_address(self.client, Address(address))
 
     async def get_balance(self):
         """Get current TON balance"""
@@ -186,7 +194,16 @@ class TonWallet:
         except Exception as e:
             raise Exception(f"Failed to deploy wallet: {e}")
 
-    async def send_transaction(self, destination: str, amount: float, payload=None):
+    async def estimate_sale_gas(self, jetton_wallet, amount, vault, payload,
+                                pool, master, minimum, native_vault):
+        state = await self.client.get_account_state(self.wallet.address)
+        if state.state.type_ != "active":
+            raise ValueError("Gas estimation requires an active wallet")
+        return await estimate_jetton_sale(
+            self.wallet, int(state.balance), jetton_wallet, amount, vault, payload,
+            pool, master, minimum, native_vault)
+
+    async def send_transaction(self, destination: str, amount: float, payload=None, gas_estimate=None):
         """Send TON transaction"""
         if not self.wallet:
             await self.connect()
@@ -194,25 +211,42 @@ class TonWallet:
         # Check if wallet is deployed, deploy if needed
         account_state = await self.client.get_account_state(self.wallet.address)
         if account_state.state.type_ != "active":
+            if gas_estimate is not None:
+                raise ValueError("Wallet state changed since gas estimation")
             print("[!] Wallet not deployed, deploying first...")
             await self.deploy_wallet()
             # Refresh account state after deployment
             account_state = await self.client.get_account_state(self.wallet.address)
-
-        # Check balance
-        balance = account_state.balance / 1e9
-        gas_reserve = 0.05
-
-        if balance < amount + gas_reserve:
-            raise Exception(
-                f"Insufficient balance: {balance:.4f} TON (need {amount + gas_reserve:.4f} TON)"
-            )
 
         raw_amount = Decimal(str(amount)) * 1_000_000_000
         if not raw_amount.is_finite() or raw_amount <= 0 or raw_amount != raw_amount.to_integral_value():
             raise ValueError("Transaction amount must be positive and representable in nanotons")
         amount_nano = int(raw_amount)
         dest_address = Address(destination)
+
+        reserve_nano = gas_estimate.wallet_fee_nano if gas_estimate is not None else 50_000_000
+        required_nano = amount_nano + reserve_nano
+        if int(account_state.balance) < required_nano:
+            raise ValueError(
+                f"Insufficient balance: {account_state.balance / 1e9:.9f} TON "
+                f"(need {required_nano / 1e9:.9f} TON)")
+        if gas_estimate is not None:
+            if (time.time() >= gas_estimate.expires_at or amount_nano != gas_estimate.attached_nano
+                    or raw_address(destination) != gas_estimate.destination
+                    or payload is None or payload.hash.hex() != gas_estimate.body_hash):
+                raise ValueError("Gas estimate expired or does not match the transaction")
+            if await self.wallet.get_seqno() != gas_estimate.seqno:
+                raise ValueError("Wallet seqno changed; repeat gas estimation")
+            if time.time() >= gas_estimate.expires_at:
+                raise ValueError("Gas estimate expired while checking wallet seqno")
+            message = self.wallet.create_wallet_internal_message(
+                destination=dest_address, value=amount_nano, body=payload)
+            signed = self.wallet.raw_create_transfer_msg(
+                private_key=self.wallet.private_key, seqno=gas_estimate.seqno,
+                wallet_id=self.wallet.wallet_id, messages=[message], valid_until=gas_estimate.expires_at)
+            await self.wallet.send_external(body=signed)
+            print(f"[OK] Submitted {amount} TON to {destination}")
+            return
 
         await self.wallet.transfer(
             destination=dest_address, amount=amount_nano, body=payload

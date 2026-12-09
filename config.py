@@ -25,8 +25,15 @@ DEDUST_FACTORY = os.getenv("DEDUST_FACTORY", "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5N
 SLIPPAGE_BPS = int(os.getenv("SLIPPAGE_BPS", "100"))
 SWAP_DEADLINE_SECONDS = int(os.getenv("SWAP_DEADLINE_SECONDS", "300"))
 BUY_GAS = "0.3"
-SELL_GAS = "0.5"
-FORWARD_GAS = 300_000_000
+# Upper bound for attached funds, not a fee estimate or a default send amount.
+GAS_MAX_BUDGET_TON = os.getenv("GAS_MAX_BUDGET_TON", "0.3")
+GAS_MARGIN_BPS = int(os.getenv("GAS_MARGIN_BPS", "2000"))
+GAS_SEARCH_STEPS = int(os.getenv("GAS_SEARCH_STEPS", "5"))
+GAS_REQUEST_INTERVAL = float(os.getenv("GAS_REQUEST_INTERVAL", "1.1"))
+GAS_ESTIMATE_TTL = int(os.getenv("GAS_ESTIMATE_TTL", "180"))
+TONAPI_BASE_URL = os.getenv("TONAPI_BASE_URL", "https://tonapi.io/v2")
+TONAPI_API_KEY = os.getenv("TONAPI_API_KEY", "")
+TONAPI_TIMEOUT = float(os.getenv("TONAPI_TIMEOUT", "20"))
 TOKEN_DECIMALS = {"USDT": 6, "STON": 9, "DUST": 9, "wsTON": 9, "GOMINING": 18}
 
 # DEX endpoints

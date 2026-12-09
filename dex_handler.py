@@ -5,8 +5,8 @@ from typing import Dict
 
 from pytoniq_core import Address, begin_cell, Cell
 import config
+from gas_estimator import jetton_transfer_body
 
-JETTON_TRANSFER = 0x0F8A7EA5
 NATIVE_SWAP = 0xEA06185D
 JETTON_SWAP = 0xE3A0D482
 
@@ -99,14 +99,12 @@ class DEXHandler:
         return minimum
 
     async def send_jetton_transfer(self, jetton_wallet, amount, destination,
-                                   forward_amount, forward_payload: Cell):
-        payload = (begin_cell().store_uint(JETTON_TRANSFER, 32).store_uint(0, 64)
-                   .store_coins(amount).store_address(Address(destination))
-                   .store_address(self.wallet.wallet.address).store_bit(0)
-                   .store_coins(forward_amount).store_bit(1)
-                   .store_ref(forward_payload).end_cell())
+                                   forward_amount, forward_payload: Cell, gas_estimate):
+        payload = jetton_transfer_body(self.wallet.wallet.address, amount, destination,
+                                      forward_amount, forward_payload)
         await self.wallet.send_transaction(
-            destination=jetton_wallet, amount=float(config.SELL_GAS), payload=payload)
+            destination=jetton_wallet, amount=Decimal(gas_estimate.attached_nano) / 1_000_000_000,
+            payload=payload, gas_estimate=gas_estimate)
         return True
 
     def validate_trade(self, pair, amount, trade_type):
@@ -147,31 +145,44 @@ class DEXHandler:
 
     async def sell_token_dedust(self, token_pair, token_amount):
         try:
-            token, raw = self.validate_trade(token_pair, token_amount, "sell")
             if not config.ENABLE_REAL_TRADING:
+                self.validate_trade(token_pair, token_amount, "sell")
                 print("[SIMULATION] Sell validated; no transaction sent")
                 return True
-            master = config.TOKENS[token]
-            pool = await self.get_dedust_pool_address(master)
-            vault = await self.get_dedust_jetton_vault(master)
-            jetton_wallet = await self.get_jetton_wallet_address(
-                master, self.wallet.wallet.address.to_str())
-            data = await self.wallet.client.run_get_method(
-                address=jetton_wallet, method="get_wallet_data", stack=[])
-            owner, returned_master = data[1].load_address(), data[2].load_address()
-            if owner != self.wallet.wallet.address or returned_master != Address(master):
-                raise ValueError("Jetton wallet owner/master mismatch")
-            if int(data[0]) < raw:
-                raise ValueError("Insufficient jetton balance")
-            minimum = await self.minimum_output(pool, master, None, raw)
-            payload = swap_payload(pool, self.wallet.wallet.address, minimum)
+            jetton_wallet, raw, vault, payload, estimate = await self.prepare_sell(token_pair, token_amount)
             await self.send_jetton_transfer(
-                jetton_wallet, raw, vault, config.FORWARD_GAS, payload)
+                jetton_wallet, raw, vault, estimate.forward_nano, payload, estimate)
             print("[OK] Sell submitted; on-chain swap not confirmed")
             return True
         except Exception as exc:
             print(f"[X] DeDust sell not completed: {exc}")
             return False
+
+    async def prepare_sell(self, token_pair, token_amount):
+        """Quote and emulate a sale without signing or broadcasting it."""
+        token, raw = self.validate_trade(token_pair, token_amount, "sell")
+        master = config.TOKENS[token]
+        pool = await self.get_dedust_pool_address(master)
+        vault = await self.get_dedust_jetton_vault(master)
+        jetton_wallet = await self.get_jetton_wallet_address(
+            master, self.wallet.wallet.address.to_str())
+        data = await self.wallet.client.run_get_method(
+            address=jetton_wallet, method="get_wallet_data", stack=[])
+        owner, returned_master = data[1].load_address(), data[2].load_address()
+        if owner != self.wallet.wallet.address or returned_master != Address(master):
+            raise ValueError("Jetton wallet owner/master mismatch")
+        if int(data[0]) < raw:
+            raise ValueError("Insufficient jetton balance")
+        minimum = await self.minimum_output(pool, master, None, raw)
+        payload = swap_payload(pool, self.wallet.wallet.address, minimum)
+        native_vault = await self.get_dedust_vault()
+        estimate = await self.wallet.estimate_sale_gas(
+            jetton_wallet, raw, vault, payload, pool, master, minimum, native_vault)
+        print(f"[GAS] Attach: {estimate.attached_nano / 1e9:.9f} TON; "
+              f"forward: {estimate.forward_nano / 1e9:.9f} TON; "
+              f"wallet fee reserve: {estimate.wallet_fee_nano / 1e9:.9f} TON; "
+              f"trace fee estimate: {estimate.trace_fee_nano / 1e9:.9f} TON")
+        return jetton_wallet, raw, vault, payload, estimate
 
     async def execute_trade(self, decision: Dict):
         if decision.get("action") != "trade" or decision.get("dex") != "dedust":
