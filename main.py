@@ -4,7 +4,8 @@ from wallet import TonWallet
 from market_data import MarketData
 from ai_trader import AITrader
 from dex_handler import DEXHandler
-from trade_logger import TradeLogger
+from trade_logger import TradeLogger, ton
+from trade_confirmation import fetch_confirmation
 import config
 
 
@@ -37,6 +38,10 @@ class TonAIBot:
         print(f"{'=' * 60}")
 
         try:
+            await self.reconcile_pending()
+            if self.trade_logger.pending():
+                print("[WAIT] Previous transaction is still unconfirmed; skipping new orders")
+                return
             # Get all balances (TON + jettons)
             all_balances = await self.wallet.get_all_balances()
             ton_balance = all_balances.get("TON", 0)
@@ -52,6 +57,8 @@ class TonAIBot:
                     print(f"          {token}: {balance:.4f}")
 
             self.ai_trader.holdings = dict(jetton_balances)
+            self.ai_trader.profit_context = self.trade_logger.profit_context(
+                jetton_balances, owner=self.wallet.wallet.address.to_str())
 
             # Check if balance is valid
             if ton_balance <= 0:
@@ -79,24 +86,34 @@ class TonAIBot:
             # Execute decision
             if decision["action"] == "trade":
                 print("\n[TRADE] Executing trade...")
-                success = await self.dex_handler.execute_trade(decision)
+                trade_record = {
+                    "timestamp": datetime.now().isoformat(),
+                    "action": decision["action"],
+                    "type": decision.get("type", "buy"),
+                    "dex": decision.get("dex"),
+                    "token_pair": decision.get("token_pair"),
+                    "amount": str(decision.get("amount", 0)),
+                    "balance_before": ton_balance,
+                    "reasoning": decision.get("reasoning", ""),
+                }
+                def journal(receipt):
+                    record = self.trade_logger.log_trade(dict(trade_record, **receipt, status='submitted'))
+                    self.ai_trader.record_trade(record)
 
-                if success:
-                    trade_record = {
-                        "timestamp": datetime.now().isoformat(),
-                        "action": decision["action"],
-                        "type": decision.get("type", "buy"),
-                        "dex": decision.get("dex"),
-                        "token_pair": decision.get("token_pair"),
-                        "amount": decision.get("amount"),
-                        "balance_before": ton_balance,
-                        "status": "submitted" if config.ENABLE_REAL_TRADING else "simulated",
-                    }
-                    self.ai_trader.record_trade(trade_record)
-                    self.trade_logger.log_trade(trade_record)
-                    print("[OK] Transaction submitted; swap outcome is not yet confirmed"
-                          if config.ENABLE_REAL_TRADING else "[OK] Trade simulated")
+                self.wallet.last_submission = None
+                self.wallet.trade_context = {}
+                self.wallet.on_submission = journal
+                try:
+                    success = await self.dex_handler.execute_trade(decision)
+                finally:
+                    self.wallet.on_submission = None
+                if self.wallet.last_submission is not None:
+                    print("[PENDING] Tracking submitted message; waiting for on-chain confirmation")
+                elif success and not config.ENABLE_REAL_TRADING:
+                    self.trade_logger.log_trade(dict(trade_record, status='simulated'))
+                    print("[OK] Trade simulated")
                 else:
+                    self.trade_logger.log_trade(dict(trade_record, status='failed'))
                     print("[X] Trade failed")
             elif decision["action"] == "hold":
                 print("[HOLD] AI decided to hold position")
@@ -107,15 +124,28 @@ class TonAIBot:
             print(f"[X] Cycle error: {e}")
             print("[!] Skipping this cycle, will retry next time")
 
+    async def reconcile_pending(self):
+        for record in self.trade_logger.pending():
+            try:
+                fill = await fetch_confirmation(record)
+                if fill is None:
+                    continue
+                updated = self.trade_logger.update_trade(record['id'], fill)
+                print(f"[CHAIN] {fill['status']}: {fill['transaction_hash']}")
+                if fill['status'] == 'confirmed':
+                    pnl = updated.get('realized_pnl_nano')
+                    if record['type'] == 'sell':
+                        print(f"[PNL] {ton(pnl) + ' TON' if pnl is not None else 'unknown acquisition cost'}")
+            except Exception as exc:
+                print(f"[WAIT] Cannot confirm previous transaction: {exc}")
+
     async def run(self):
         """Main bot loop"""
-        await self.initialize()
-        self.running = True
-
-        print(f"\n[BOT] Running. Checking every {config.CHECK_INTERVAL} seconds.")
-        print("Press Ctrl+C to stop.\n")
-
         try:
+            await self.initialize()
+            self.running = True
+            print(f"\n[BOT] Running. Checking every {config.CHECK_INTERVAL} seconds.")
+            print("Press Ctrl+C to stop.\n")
             while self.running:
                 await self.run_cycle()
                 print(
@@ -123,24 +153,26 @@ class TonAIBot:
                 )
                 await asyncio.sleep(config.CHECK_INTERVAL)
 
-        except KeyboardInterrupt:
+        except asyncio.CancelledError:
             print("\n\n[STOP] Stopping bot...")
+            raise
         finally:
+            self.running = False
             await self.cleanup()
 
     async def cleanup(self):
         """Cleanup resources"""
-        await self.market_data.close_session()
-        await self.wallet.close()
+        for label, close in (("market data", self.market_data.close_session), ("wallet", self.wallet.close)):
+            try:
+                await close()
+            except Exception as exc:
+                print(f"[X] Could not close {label}: {exc}")
 
         # Print final statistics
         print("\n" + "=" * 60)
         print("[STATS] Final Trading Statistics")
         print("=" * 60)
-        stats = self.trade_logger.get_stats()
-        print(f"Total Trades: {stats['total_trades']}")
-        print(f"Total Volume: {stats['total_volume']:.4f} TON")
-        print(f"DEXes Used: {stats['dexes_used']}")
+        self.trade_logger.print_stats()
         print("=" * 60)
 
         print("\n[OK] Bot stopped successfully")
@@ -151,5 +183,12 @@ async def main():
     await bot.run()
 
 
+def run_cli():
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_cli()

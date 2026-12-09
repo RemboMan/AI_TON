@@ -11,6 +11,7 @@ class AITrader:
         self.trade_history = []
         self.ai_available = True  # Track if AI is working
         self.holdings = self.load_holdings()
+        self.profit_context = {}
 
     def load_holdings(self) -> Dict:
         """Load current token holdings"""
@@ -61,6 +62,7 @@ Game State:
 - Player TON balance: {wallet_balance}
 - Player token balances: {jetton_str}
 - Tracked holdings: {holdings_str}
+- Confirmed acquisition costs: {json.dumps(self.profit_context)}
 - Market data: {json.dumps(market_data)}
 
 Game Rules:
@@ -77,6 +79,11 @@ Strategy: FLIPPING (Buy Low, Sell High)
 - Sell tokens back to TON when profitable (take profit)
 - Repeat the cycle to accumulate more TON
 
+Cost accounting: null cost_basis_ton means the acquisition cost is unknown.
+Do not claim taking profit without a known acquisition cost and proceeds after
+all transaction expenses. A sale with unknown profitability must be described
+as a sale, not a confirmed profit. Market prices alone do not prove profit.
+
 IMPORTANT: You can SELL tokens you currently hold! Check your token balances above.
 If you have tokens (STON, DUST), consider selling them back to TON for profit.
 
@@ -88,8 +95,8 @@ Option 1 - Wait action:
 Option 2 - Buy tokens (TON -> Token):
 {{"action": "trade", "type": "buy", "dex": "dedust", "token_pair": "TON/USDT", "amount": 0.5, "reasoning": "good entry point"}}
 
-Option 3 - Sell tokens (Token -> TON) - TAKE PROFIT:
-{{"action": "trade", "type": "sell", "dex": "dedust", "token_pair": "TON/STON", "amount": 1.0, "reasoning": "taking profit, selling STON back to TON"}}
+Option 3 - Sell tokens (Token -> TON):
+{{"action": "trade", "type": "sell", "dex": "dedust", "token_pair": "TON/STON", "amount": 1.0, "reasoning": "selling STON back to TON; profitability requires cost accounting"}}
 
 Note: Both BUY and SELL are available. Use SELL to take profits when you hold tokens!
 Available tokens: USDT (stablecoin), STON, DUST, wsTON (liquid staking), GOMINING
@@ -148,6 +155,11 @@ Only output the JSON object, nothing else:"""
                 raise ValueError("Invalid Gemini action")
             if not isinstance(decision.get("reasoning"), str):
                 raise ValueError("Missing Gemini reasoning")
+            if decision.get('action') == 'trade' and decision.get('type') == 'sell':
+                token = decision.get('token_pair', '').split('/')[-1]
+                if self.profit_context.get(token, {}).get('cost_basis_ton') is None:
+                    decision['model_reasoning'] = decision['reasoning']
+                    decision['reasoning'] = f"Selling {token} for TON; acquisition cost and realized profit are unknown"
             self.ai_available = True
             print(f"\n[AI] Decision: {decision['action']}")
             print(f"[AI] Reasoning: {decision['reasoning']}")

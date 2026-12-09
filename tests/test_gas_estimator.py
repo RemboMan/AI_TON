@@ -176,6 +176,7 @@ class WalletFundingTests(unittest.IsolatedAsyncioTestCase):
         self.wallet.wallet.private_key = b'never-used'
         self.wallet.wallet.get_seqno = AsyncMock(return_value=10)
         self.wallet.wallet.send_external = AsyncMock()
+        self.wallet.wallet.raw_create_transfer_msg.return_value = begin_cell().end_cell()
         self.body = jetton_transfer_body(OWNER, 100000000, VAULT, 20000000, PAYLOAD)
         self.estimate = GasEstimate(40000000, 20000000, 2000000, 8000000,
                                     10, 2000000000, raw_address(JETTON), self.body.hash.hex())
@@ -212,4 +213,21 @@ class WalletFundingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, 'Insufficient balance'):
             await self.send()
         self.wallet.wallet.raw_create_transfer_msg.assert_not_called()
+        self.wallet.wallet.send_external.assert_not_awaited()
+
+    async def test_journal_is_written_before_broadcast(self):
+        events = []
+        self.wallet.on_submission = lambda receipt: events.append('journal')
+        async def broadcast(**kwargs):
+            events.append('broadcast')
+        self.wallet.wallet.send_external.side_effect = broadcast
+        await self.send()
+        self.assertEqual(events, ['journal', 'broadcast'])
+
+    async def test_failed_journal_prevents_broadcast(self):
+        def fail(receipt):
+            raise OSError('disk unavailable')
+        self.wallet.on_submission = fail
+        with self.assertRaises(OSError):
+            await self.send()
         self.wallet.wallet.send_external.assert_not_awaited()

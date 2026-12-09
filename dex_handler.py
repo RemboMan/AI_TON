@@ -134,6 +134,11 @@ class DEXHandler:
             vault = await self.get_dedust_vault()
             minimum = await self.minimum_output(pool, None, master, raw)
             payload = swap_payload(pool, self.wallet.wallet.address, minimum, raw)
+            self.wallet.trade_context = {
+                'pool_address': pool, 'token_master': master, 'native_vault': vault,
+                'input_raw': raw, 'minimum_output_raw': minimum,
+                'jetton_wallet': await self.get_jetton_wallet_address(master, self.wallet.wallet.address.to_str()),
+            }
             await self.wallet.send_transaction(
                 destination=vault, amount=float(Decimal(str(amount)) + Decimal(config.BUY_GAS)),
                 payload=payload)
@@ -176,6 +181,10 @@ class DEXHandler:
         minimum = await self.minimum_output(pool, master, None, raw)
         payload = swap_payload(pool, self.wallet.wallet.address, minimum)
         native_vault = await self.get_dedust_vault()
+        self.wallet.trade_context = {
+            'pool_address': pool, 'token_master': master, 'native_vault': native_vault,
+            'jetton_wallet': jetton_wallet, 'input_raw': raw, 'minimum_output_raw': minimum,
+        }
         estimate = await self.wallet.estimate_sale_gas(
             jetton_wallet, raw, vault, payload, pool, master, minimum, native_vault)
         print(f"[GAS] Attach: {estimate.attached_nano / 1e9:.9f} TON; "

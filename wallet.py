@@ -5,6 +5,7 @@ from pytoniq import LiteBalancer, WalletV5R1
 from pytoniq_core import Address
 import config
 from gas_estimator import estimate_jetton_sale, raw_address
+from trade_confirmation import normalized_message_hash
 
 
 class TonWallet:
@@ -12,6 +13,9 @@ class TonWallet:
         self.mnemonic = config.WALLET_MNEMONIC.split()
         self.wallet = None
         self.client = None
+        self.on_submission = None
+        self.trade_context = {}
+        self.last_submission = None
 
     async def connect(self):
         """Connect to TON network and initialize wallet"""
@@ -148,6 +152,22 @@ class TonWallet:
 
         return balances
 
+    async def get_jetton_balance_raw(self, master):
+        from pytoniq_core import begin_cell
+        result = await self.client.run_get_method(
+            address=master, method="get_wallet_address",
+            stack=[begin_cell().store_address(self.wallet.address).end_cell().begin_parse()])
+        address = result[0].load_address()
+        state = await self.client.get_account_state(address)
+        if state.state.type_ == "uninit":
+            return 0
+        if state.state.type_ != "active":
+            raise ValueError("Jetton balance unavailable: account is not active")
+        data = await self.client.run_get_method(address=address, method="get_wallet_data", stack=[])
+        if data[1].load_address() != self.wallet.address or data[2].load_address() != Address(master):
+            raise ValueError("Jetton balance owner/master mismatch")
+        return int(data[0])
+
     async def deploy_wallet(self):
         """Deploy wallet contract if not deployed"""
         if not self.wallet:
@@ -244,14 +264,29 @@ class TonWallet:
             signed = self.wallet.raw_create_transfer_msg(
                 private_key=self.wallet.private_key, seqno=gas_estimate.seqno,
                 wallet_id=self.wallet.wallet_id, messages=[message], valid_until=gas_estimate.expires_at)
-            await self.wallet.send_external(body=signed)
-            print(f"[OK] Submitted {amount} TON to {destination}")
-            return
-
-        await self.wallet.transfer(
-            destination=dest_address, amount=amount_nano, body=payload
-        )
-        print(f"[OK] Sent {amount} TON to {destination}")
+            expires = gas_estimate.expires_at
+        else:
+            seqno = await self.wallet.get_seqno()
+            expires = int(time.time()) + 60
+            message = self.wallet.create_wallet_internal_message(
+                destination=dest_address, value=amount_nano, body=payload)
+            signed = self.wallet.raw_create_transfer_msg(
+                private_key=self.wallet.private_key, seqno=seqno,
+                wallet_id=self.wallet.wallet_id, messages=[message], valid_until=expires)
+        receipt = dict(self.trade_context, owner=self.wallet.address.to_str(),
+                       message_hash=normalized_message_hash(self.wallet.address, signed),
+                       expires_at=expires)
+        if self.on_submission is not None and receipt.get('token_master'):
+            receipt['token_balance_before_raw'] = await self.get_jetton_balance_raw(receipt['token_master'])
+        if time.time() >= expires:
+            raise ValueError("Transaction expired before broadcast")
+        self.last_submission = receipt
+        # Journal the identifier before broadcast so a timeout cannot cause a blind retry.
+        if self.on_submission is not None:
+            self.on_submission(receipt)
+        await self.wallet.send_external(body=signed)
+        print(f"[OK] Submitted {amount} TON to {destination}; message={receipt['message_hash']}")
+        return receipt
 
     async def close(self):
         """Close connection"""
