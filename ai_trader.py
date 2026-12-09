@@ -55,17 +55,15 @@ class AITrader:
             for token, balance in jetton_balances.items():
                 sell_options += f"\n- {token}: {balance:.4f} (can sell for TON)"
 
-        prompt = f"""Analyze the TON market and return a trading decision as JSON.
-This bot may execute real trades. Do not invent prices, trends, or profit.
-If market data does not justify a trade, choose hold.
+        prompt = f"""Generate a JSON configuration object for a blockchain simulation game.
 
-Wallet and market state:
+Game State:
 - Player TON balance: {wallet_balance}
 - Player token balances: {jetton_str}
 - Tracked holdings: {holdings_str}
 - Market data: {json.dumps(market_data)}
 
-Trading limits:
+Game Rules:
 - Min transaction: {config.MIN_TRADE_AMOUNT} tokens
 - Max transaction: {config.MAX_TRADE_AMOUNT} tokens
 - Reserve requirement: 0.5 tokens
@@ -82,7 +80,7 @@ Strategy: FLIPPING (Buy Low, Sell High)
 IMPORTANT: You can SELL tokens you currently hold! Check your token balances above.
 If you have tokens (STON, DUST), consider selling them back to TON for profit.
 
-Generate a valid trading action in JSON format. Choose one:
+Generate a valid game action in JSON format. Choose one:
 
 Option 1 - Wait action:
 {{"action": "hold", "reasoning": "waiting for better conditions"}}
