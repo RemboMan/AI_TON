@@ -6,6 +6,7 @@ from ai_trader import AITrader
 from dex_handler import DEXHandler
 from trade_logger import TradeLogger, ton
 from trade_confirmation import fetch_confirmation
+from web_panel import serve_panel
 import config
 
 
@@ -17,6 +18,10 @@ class TonAIBot:
         self.dex_handler = None
         self.trade_logger = TradeLogger()
         self.running = False
+        self.balances = {}
+        self.last_cycle = None
+        self.cycle_active = False
+        self.last_result = None
 
     async def initialize(self):
         """Initialize all components"""
@@ -41,9 +46,10 @@ class TonAIBot:
             await self.reconcile_pending()
             if self.trade_logger.pending():
                 print("[WAIT] Previous transaction is still unconfirmed; skipping new orders")
-                return
+                return "Ожидается подтверждение транзакции"
             # Get all balances (TON + jettons)
             all_balances = await self.wallet.get_all_balances()
+            self.balances = all_balances
             ton_balance = all_balances.get("TON", 0)
 
             print(f"[BALANCE] TON: {ton_balance:.4f}")
@@ -63,7 +69,7 @@ class TonAIBot:
             # Check if balance is valid
             if ton_balance <= 0:
                 print("[!] TON balance is 0 or unavailable, skipping cycle")
-                return
+                return "Баланс TON нулевой или недоступен"
 
             # Show current holdings
             if self.ai_trader.holdings:
@@ -81,7 +87,7 @@ class TonAIBot:
 
             if decision.get("ai_failed"):
                 print("[X] AI failed to make decision, skipping cycle")
-                return
+                return "Gemini не вернул торговое решение"
 
             # Execute decision
             if decision["action"] == "trade":
@@ -109,20 +115,26 @@ class TonAIBot:
                     self.wallet.on_submission = None
                 if self.wallet.last_submission is not None:
                     print("[PENDING] Tracking submitted message; waiting for on-chain confirmation")
+                    return "Транзакция отправлена и ожидает подтверждения"
                 elif success and not config.ENABLE_REAL_TRADING:
                     self.trade_logger.log_trade(dict(trade_record, status='simulated'))
                     print("[OK] Trade simulated")
+                    return "Сделка симулирована"
                 else:
                     self.trade_logger.log_trade(dict(trade_record, status='failed'))
                     print("[X] Trade failed")
+                    return "Сделка завершилась ошибкой"
             elif decision["action"] == "hold":
                 print("[HOLD] AI decided to hold position")
+                return "Gemini решил удерживать позицию"
             else:
                 print("[ANALYZE] AI analyzing, no action taken")
+                return "Анализ завершён без сделки"
 
         except Exception as e:
             print(f"[X] Cycle error: {e}")
             print("[!] Skipping this cycle, will retry next time")
+            return "Ошибка цикла. Подробности в терминале"
 
     async def reconcile_pending(self):
         for record in self.trade_logger.pending():
@@ -141,13 +153,23 @@ class TonAIBot:
 
     async def run(self):
         """Main bot loop"""
+        self.resume_event = asyncio.Event()
+        self.resume_event.set()
         try:
             await self.initialize()
             self.running = True
             print(f"\n[BOT] Running. Checking every {config.CHECK_INTERVAL} seconds.")
             print("Press Ctrl+C to stop.\n")
             while self.running:
-                await self.run_cycle()
+                await self.resume_event.wait()
+                if not self.running:
+                    break
+                self.last_cycle = datetime.now().astimezone().isoformat()
+                self.cycle_active = True
+                try:
+                    self.last_result = await self.run_cycle()
+                finally:
+                    self.cycle_active = False
                 print(
                     f"\n[WAIT] Waiting {config.CHECK_INTERVAL} seconds until next cycle..."
                 )
@@ -180,7 +202,7 @@ class TonAIBot:
 
 async def main():
     bot = TonAIBot()
-    await bot.run()
+    await serve_panel(bot)
 
 
 def run_cli():

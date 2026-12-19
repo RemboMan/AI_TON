@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI TON · Панель бота</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>AI TON</h1>
+      <span id="mode" class="badge">Загрузка…</span>
+    </header>
+    <section class="summary" aria-label="Сводка">
+      <article>
+        <h2>Состояние бота</h2>
+        <strong id="state">Подключение…</strong>
+        <p id="detail"></p>
+        <button id="control" disabled>Пауза</button>
+      </article>
+      <article>
+        <h2>Баланс кошелька</h2>
+        <strong id="balance">—</strong>
+        <ul id="tokens"></ul>
+      </article>
+      <article>
+        <h2>Последний цикл</h2>
+        <strong id="cycle">—</strong>
+        <p id="result">Цикл ещё не запускался</p>
+        <small id="interval"></small>
+      </article>
+    </section>
+    <section class="history">
+      <div class="history-head">
+        <h2>Последние сделки</h2>
+        <span id="pending" class="badge"></span>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Время</th><th>Пара</th><th>Операция</th><th>Объём заявки</th><th>Статус</th></tr></thead>
+          <tbody id="trades"></tbody>
+        </table>
+      </div>
+      <p id="empty">Загрузка журнала…</p>
+    </section>
+    <p id="notice" role="status"></p>
+  </main>
+</body>
+</html>
