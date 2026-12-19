@@ -7,10 +7,10 @@ from pathlib import Path
 from aiohttp import web
 
 import config
-from trade_logger import record_status
+from trade_logger import record_status, ton
 
 ASSETS = Path(__file__).with_name("web")
-TRADE_FIELDS = ("timestamp", "logged_at", "type", "token_pair", "amount", "dex")
+TRADE_FIELDS = ("timestamp", "logged_at", "type", "token_pair", "amount", "dex", "reasoning")
 STARTUP_STATUS = web.AppKey("startup_status", dict)
 
 
@@ -40,6 +40,8 @@ def make_app(bot, port):
              "status": record_status(trade)}
             for trade in reversed(bot.trade_logger.trades[-30:])
         ]
+        stats = bot.trade_logger.get_stats()
+        pnl = stats["realized_pnl_nano"]
         return web.json_response({
             "state": state,
             "real_trading": config.ENABLE_REAL_TRADING,
@@ -48,6 +50,17 @@ def make_app(bot, port):
             "last_cycle": bot.last_cycle,
             "last_result": bot.last_result,
             "balances": bot.balances,
+            "balances_at": bot.balances_at,
+            "market_pools": bot.market_pools,
+            "model": config.GEMINI_MODEL,
+            "stats": {
+                "counts": stats["statuses"],
+                "total": stats["total_records"],
+                "turnover_ton": ton(stats["ton_turnover_nano"]),
+                "fees_ton": ton(stats["network_fees_nano"]),
+                "pnl_ton": ton(pnl) if pnl is not None else None,
+                "unknown_pnl_sales": stats["unknown_pnl_sales"],
+            },
             "pending": len(bot.trade_logger.pending()),
             "trades": trades,
         })

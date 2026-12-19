@@ -19,6 +19,8 @@ class TonAIBot:
         self.trade_logger = TradeLogger()
         self.running = False
         self.balances = {}
+        self.balances_at = None
+        self.market_pools = {}
         self.last_cycle = None
         self.cycle_active = False
         self.last_result = None
@@ -50,6 +52,7 @@ class TonAIBot:
             # Get all balances (TON + jettons)
             all_balances = await self.wallet.get_all_balances()
             self.balances = all_balances
+            self.balances_at = datetime.now().astimezone().isoformat()
             ton_balance = all_balances.get("TON", 0)
 
             print(f"[BALANCE] TON: {ton_balance:.4f}")
@@ -78,6 +81,10 @@ class TonAIBot:
             # Get market data
             print("[MARKET] Fetching market data...")
             market_overview = await self.market_data.get_market_overview()
+            self.market_pools = {
+                name: market["pools_count"]
+                for name, market in market_overview.items()
+            }
 
             # AI makes decision (pass all balances)
             print("[AI] Analyzing market...")

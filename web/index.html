@@ -3,49 +3,84 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI TON · Панель бота</title>
+  <title>AI TON · Торговая панель</title>
   <link rel="stylesheet" href="/panel.css">
   <script src="/panel.js" defer></script>
 </head>
 <body>
   <main>
-    <header>
-      <h1>AI TON</h1>
-      <span id="mode" class="badge">Загрузка…</span>
+    <header class="top">
+      <a class="brand" href="/" aria-label="AI TON, главная"><span class="mark" aria-hidden="true">T</span> AI TON</a>
+      <span id="mode" class="pill">Загрузка…</span>
     </header>
-    <section class="summary" aria-label="Сводка">
-      <article>
-        <h2>Состояние бота</h2>
-        <strong id="state">Подключение…</strong>
+
+    <h1>Торговая панель</h1>
+    <section class="overview" aria-label="Кошелёк и управление">
+      <article class="wallet">
+        <h2>Баланс кошелька</h2>
+        <div class="balance"><strong id="balance">—</strong> <span>TON</span></div>
+        <ul id="tokens" class="tokens" aria-label="Токены"></ul>
+        <p id="balance-time" class="balance-time">Ожидаем данные кошелька</p>
+      </article>
+      <article class="card bot">
+        <div class="bot-heading">
+          <h2>Торговый бот</h2>
+          <strong id="state" class="pill state">Подключение…</strong>
+        </div>
         <p id="detail"></p>
+        <dl class="facts">
+          <div><dt>Модель</dt><dd id="model">—</dd></div>
+          <div><dt>Последний цикл</dt><dd id="cycle">—</dd></div>
+          <div><dt>Результат</dt><dd id="result">Цикл ещё не запускался</dd></div>
+          <div><dt>Интервал</dt><dd id="interval">—</dd></div>
+        </dl>
         <button id="control" disabled>Пауза</button>
       </article>
-      <article>
-        <h2>Баланс кошелька</h2>
-        <strong id="balance">—</strong>
-        <ul id="tokens"></ul>
-      </article>
-      <article>
-        <h2>Последний цикл</h2>
-        <strong id="cycle">—</strong>
-        <p id="result">Цикл ещё не запускался</p>
-        <small id="interval"></small>
-      </article>
     </section>
-    <section class="history">
-      <div class="history-head">
-        <h2>Последние сделки</h2>
-        <span id="pending" class="badge"></span>
+    <p id="notice" role="status"></p>
+
+    <section aria-labelledby="stats-heading">
+      <div class="section-head">
+        <h2 id="stats-heading">Статистика торговли</h2>
+        <span class="muted">За всё время</span>
       </div>
-      <div class="scroll">
+      <div class="metrics">
+        <article class="card metric"><h3>Оборот</h3><strong id="turnover">—</strong><small>Подтверждённые сделки</small></article>
+        <article class="card metric"><h3>Сетевые комиссии</h3><strong id="fees">—</strong><small>По данным журнала</small></article>
+        <article class="card metric"><h3>Реализованный PnL</h3><strong id="pnl">—</strong><small id="pnl-note"></small></article>
+        <article class="card metric"><h3>Подтверждено</h3><strong id="confirmed">—</strong><small id="total"></small></article>
+      </div>
+    </section>
+
+    <aside class="card market" aria-label="Последний опрос рынков">
+      <h2>Пулы по данным API</h2>
+      <span>DeDust <strong id="dedust">—</strong></span>
+      <span>STON.fi <strong id="stonfi">—</strong></span>
+    </aside>
+
+    <section class="card history" aria-labelledby="history-heading">
+      <div class="history-head">
+        <div>
+          <h2 id="history-heading">Журнал сделок</h2>
+          <p>Последние 30 записей · <span id="pending">Ожидают подтверждения —</span></p>
+        </div>
+        <label>Статус <select id="filter">
+          <option value="all">Все сделки</option>
+          <option value="confirmed">Подтверждённые</option>
+          <option value="submitted">Ожидают подтверждения</option>
+          <option value="simulated">Симуляции</option>
+          <option value="failed">Ошибки</option>
+          <option value="legacy">Архив</option>
+        </select></label>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Таблица сделок">
         <table>
-          <thead><tr><th>Время</th><th>Пара</th><th>Операция</th><th>Объём заявки</th><th>Статус</th></tr></thead>
+          <thead><tr><th>Торговая пара</th><th>Операция</th><th>Объём заявки</th><th>DEX</th><th>Время</th><th>Статус</th></tr></thead>
           <tbody id="trades"></tbody>
         </table>
       </div>
       <p id="empty">Загрузка журнала…</p>
     </section>
-    <p id="notice" role="status"></p>
   </main>
 </body>
 </html>
