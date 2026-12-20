@@ -42,13 +42,18 @@
     <section aria-labelledby="stats-heading">
       <div class="section-head">
         <h2 id="stats-heading">Статистика торговли</h2>
-        <span class="muted">За всё время</span>
+        <label>Период <select id="scope">
+          <option value="all">За всё время</option>
+          <option value="session">Текущий запуск</option>
+        </select></label>
       </div>
       <div class="metrics">
         <article class="card metric"><h3>Оборот</h3><strong id="turnover">—</strong><small>Подтверждённые сделки</small></article>
         <article class="card metric"><h3>Сетевые комиссии</h3><strong id="fees">—</strong><small>По данным журнала</small></article>
         <article class="card metric"><h3>Реализованный PnL</h3><strong id="pnl">—</strong><small id="pnl-note"></small></article>
         <article class="card metric"><h3>Подтверждено</h3><strong id="confirmed">—</strong><small id="total"></small></article>
+        <article class="card metric"><h3>Расходы кошелька</h3><strong id="wallet-costs">—</strong><small id="failed-costs"></small></article>
+        <article class="card metric metric-wide"><h3>Объёмы по валютам</h3><ul id="volumes" class="tokens" aria-label="Объёмы подтверждённых заявок"></ul></article>
       </div>
     </section>
 
@@ -64,6 +69,7 @@
           <h2 id="history-heading">Журнал сделок</h2>
           <p>Последние 30 записей · <span id="pending">Ожидают подтверждения —</span></p>
         </div>
+        <div class="history-tools">
         <label>Статус <select id="filter">
           <option value="all">Все сделки</option>
           <option value="confirmed">Подтверждённые</option>
@@ -72,6 +78,8 @@
           <option value="failed">Ошибки</option>
           <option value="legacy">Архив</option>
         </select></label>
+        <a href="/api/journal.csv" download>Скачать CSV</a>
+        </div>
       </div>
       <div class="scroll" tabindex="0" role="region" aria-label="Таблица сделок">
         <table>

@@ -53,6 +53,12 @@ button:disabled { opacity: .56; cursor: default; }
 .metric h3 { font-size: .86rem; font-weight: 640; color: var(--muted); }
 .metric strong { display: block; font-size: clamp(1.15rem, 2.4vw, 1.55rem); letter-spacing: -.04em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .metric small { display: block; margin-top: 2px; font-size: .76rem; }
+.metric-wide { grid-column: span 3; }
+.metric .tokens { margin: 5px 0 0; }
+.metric .tokens li { background: #e7ede5; }
+.history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.history-tools a, details a { color: var(--green); }
+.trade-detail { display: block; }
 .positive { color: #166446; }
 .negative, #notice { color: #8a3029; }
 #notice:not(:empty) { margin-top: 12px; }
@@ -77,5 +83,6 @@ details summary { cursor: pointer; color: var(--muted); }
   main { width: calc(100% - 28px); }
   .overview { grid-template-columns: 1fr; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metric-wide { grid-column: auto; }
   .history-head { align-items: flex-start; flex-direction: column; }
 }
