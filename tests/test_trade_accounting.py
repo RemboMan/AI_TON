@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from trade_logger import TradeLogger
 from main import TonAIBot, run_cli
+from pytoniq_core import Address, begin_cell
+from wallet import TonWallet
 
 
 class AccountingTests(unittest.TestCase):
@@ -136,6 +138,36 @@ class EntryPointTests(unittest.TestCase):
             run_cli()
 
 
+class WalletSnapshotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_uninitialized_jetton_is_empty_but_rpc_failure_is_not(self):
+        wallet = TonWallet()
+        address = Address('0:' + '01' * 32)
+        wallet.wallet = SimpleNamespace(address=address)
+        wallet.client = SimpleNamespace(
+            get_account_state=AsyncMock(side_effect=[
+                SimpleNamespace(balance=1_000_000_000),
+                SimpleNamespace(state=SimpleNamespace(type_='uninitialized')),
+                SimpleNamespace(balance=1_000_000_000),
+                OSError('jetton RPC unavailable'),
+            ]),
+            run_get_method=AsyncMock(side_effect=lambda **kwargs: [
+                begin_cell().store_address(address).end_cell().begin_parse()
+            ]),
+        )
+        with patch('wallet.config.TOKEN_DECIMALS', {'STON': 9}):
+            self.assertEqual(await wallet.get_all_balances(), {'TON': 1})
+            with self.assertRaisesRegex(OSError, 'jetton RPC unavailable'):
+                await wallet.get_all_balances()
+
+    async def test_ton_rpc_failure_does_not_return_zero_in_snapshot(self):
+        wallet = TonWallet()
+        wallet.wallet = SimpleNamespace(address='owner')
+        wallet.client = SimpleNamespace(get_account_state=AsyncMock(side_effect=OSError('TON RPC unavailable')))
+        with patch('wallet.asyncio.sleep', new=AsyncMock()):
+            with self.assertRaisesRegex(OSError, 'TON RPC unavailable'):
+                await wallet.get_all_balances()
+
+
 class BotTrackingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -157,6 +189,45 @@ class BotTrackingTests(unittest.IsolatedAsyncioTestCase):
         self.bot.trade_logger.log_trade({'status': 'submitted', 'message_hash': 'abc'})
         with patch('main.fetch_confirmation', new=AsyncMock(return_value=None)):
             await self.bot.run_cycle()
+        self.bot.wallet.get_all_balances.assert_not_awaited()
+        self.bot.dex_handler.execute_trade.assert_not_awaited()
+
+    async def test_rpc_failure_keeps_snapshot_and_successful_zero_replaces_it(self):
+        self.bot.balances = {'TON': 1, 'STON': 1}
+        self.bot.balances_at = 'last good read'
+        self.bot.wallet.get_all_balances.side_effect = [OSError('RPC unavailable'), {'TON': 0}]
+
+        await self.bot.run_cycle()
+        self.assertEqual(self.bot.balances, {'TON': 1, 'STON': 1})
+        self.assertEqual(self.bot.balances_at, 'last good read')
+        self.assertTrue(self.bot.balances_unavailable)
+
+        await self.bot.run_cycle()
+        self.assertEqual(self.bot.balances, {'TON': 0})
+        self.assertNotEqual(self.bot.balances_at, 'last good read')
+        self.assertFalse(self.bot.balances_unavailable)
+        self.bot.dex_handler.execute_trade.assert_not_awaited()
+
+    async def test_paused_bot_confirms_pending_order_without_running_trading_cycle(self):
+        record = self.bot.trade_logger.log_trade({'status': 'submitted', 'message_hash': 'abc'})
+        confirmed = asyncio.Event()
+        self.bot.cleanup = AsyncMock()
+
+        async def initialize():
+            self.bot.resume_event.clear()
+
+        async def fetch(pending):
+            self.assertEqual(pending['id'], record['id'])
+            self.bot.running = False
+            confirmed.set()
+            return {'status': 'failed', 'transaction_hash': 'on-chain'}
+
+        self.bot.initialize = initialize
+        with patch('main.fetch_confirmation', side_effect=fetch), patch('main.config.CHECK_INTERVAL', 0.01):
+            await asyncio.wait_for(self.bot.run(), timeout=1)
+
+        self.assertTrue(confirmed.is_set())
+        self.assertFalse(self.bot.trade_logger.pending())
         self.bot.wallet.get_all_balances.assert_not_awaited()
         self.bot.dex_handler.execute_trade.assert_not_awaited()
 

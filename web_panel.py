@@ -51,6 +51,7 @@ def make_app(bot, port):
             "last_result": bot.last_result,
             "balances": bot.balances,
             "balances_at": bot.balances_at,
+            "balances_unavailable": bot.balances_unavailable,
             "market_pools": bot.market_pools,
             "model": config.GEMINI_MODEL,
             "stats": {

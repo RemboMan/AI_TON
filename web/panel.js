@@ -7,7 +7,7 @@ const states = {
   connecting: ["Подключение", "Бот подключается к кошельку"],
   unconfigured: ["Нужна настройка", "Укажите WALLET_MNEMONIC в .env и перезапустите бота"],
   running: ["Работает", "Торговый цикл включён"],
-  paused: ["На паузе", "Следующие циклы приостановлены"],
+  paused: ["На паузе", "Проверка отправленных сделок продолжается"],
   error: ["Ошибка запуска", "Подробности в терминале"],
   stopped: ["Остановлен", "Цикл завершён"],
 };
@@ -70,7 +70,12 @@ function render(data) {
   show("mode", data.real_trading ? "Реальные сделки" : "Симуляция");
   byId("mode").classList.toggle("live", data.real_trading);
   show("balance", number(data.balances.TON));
-  show("balance-time", data.balances_at ? "Обновлён " + dateLabel(data.balances_at) : "Ожидаем данные кошелька");
+  let balanceTime = data.balances_at ? "Обновлён " + dateLabel(data.balances_at) : "Ожидаем данные кошелька";
+  if (data.balances_unavailable) {
+    balanceTime = "Не удалось обновить баланс";
+    if (data.balances_at) balanceTime += " · Последнее обновление " + dateLabel(data.balances_at);
+  }
+  show("balance-time", balanceTime);
   const tokens = Object.entries(data.balances).filter(([name, value]) => name !== "TON" && value > 0);
   byId("tokens").replaceChildren(...tokens.map(([name, value]) => {
     const item = document.createElement("li");

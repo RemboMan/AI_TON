@@ -20,6 +20,7 @@ class TonAIBot:
         self.running = False
         self.balances = {}
         self.balances_at = None
+        self.balances_unavailable = False
         self.market_pools = {}
         self.last_cycle = None
         self.cycle_active = False
@@ -49,10 +50,15 @@ class TonAIBot:
             if self.trade_logger.pending():
                 print("[WAIT] Previous transaction is still unconfirmed; skipping new orders")
                 return "Ожидается подтверждение транзакции"
-            # Get all balances (TON + jettons)
-            all_balances = await self.wallet.get_all_balances()
+            try:
+                all_balances = await self.wallet.get_all_balances()
+            except Exception as exc:
+                self.balances_unavailable = True
+                print(f"[!] Wallet balance check failed: {exc}")
+                return "Не удалось получить баланс кошелька"
             self.balances = all_balances
             self.balances_at = datetime.now().astimezone().isoformat()
+            self.balances_unavailable = False
             ton_balance = all_balances.get("TON", 0)
 
             print(f"[BALANCE] TON: {ton_balance:.4f}")
@@ -71,8 +77,8 @@ class TonAIBot:
 
             # Check if balance is valid
             if ton_balance <= 0:
-                print("[!] TON balance is 0 or unavailable, skipping cycle")
-                return "Баланс TON нулевой или недоступен"
+                print("[!] TON balance is zero, skipping cycle")
+                return "Нулевой баланс TON"
 
             # Show current holdings
             if self.ai_trader.holdings:
@@ -168,19 +174,21 @@ class TonAIBot:
             print(f"\n[BOT] Running. Checking every {config.CHECK_INTERVAL} seconds.")
             print("Press Ctrl+C to stop.\n")
             while self.running:
-                await self.resume_event.wait()
-                if not self.running:
-                    break
-                self.last_cycle = datetime.now().astimezone().isoformat()
-                self.cycle_active = True
-                try:
-                    self.last_result = await self.run_cycle()
-                finally:
-                    self.cycle_active = False
-                print(
-                    f"\n[WAIT] Waiting {config.CHECK_INTERVAL} seconds until next cycle..."
-                )
-                await asyncio.sleep(config.CHECK_INTERVAL)
+                if self.resume_event.is_set():
+                    self.last_cycle = datetime.now().astimezone().isoformat()
+                    self.cycle_active = True
+                    try:
+                        self.last_result = await self.run_cycle()
+                    finally:
+                        self.cycle_active = False
+                    print(f"\n[WAIT] Waiting {config.CHECK_INTERVAL} seconds until next cycle...")
+                    await asyncio.sleep(config.CHECK_INTERVAL)
+                else:
+                    await self.reconcile_pending()
+                    try:
+                        await asyncio.wait_for(self.resume_event.wait(), config.CHECK_INTERVAL)
+                    except asyncio.TimeoutError:
+                        pass
 
         except asyncio.CancelledError:
             print("\n\n[STOP] Stopping bot...")

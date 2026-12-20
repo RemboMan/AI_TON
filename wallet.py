@@ -73,7 +73,7 @@ class TonWallet:
         await self.client.start_up()
         self.wallet = await WalletV5R1.from_address(self.client, Address(address))
 
-    async def get_balance(self):
+    async def get_balance(self, *, strict=False):
         """Get current TON balance"""
         if not self.wallet:
             await self.connect()
@@ -89,6 +89,8 @@ class TonWallet:
                 if attempt < max_retries - 1:
                     await asyncio.sleep(1)
                 else:
+                    if strict:
+                        raise
                     print(f"[!] Error getting balance: {e}")
                     return 0.0
 
@@ -133,23 +135,12 @@ class TonWallet:
             return 0.0
 
     async def get_all_balances(self):
-        """Get TON and all jetton balances"""
-        balances = {}
-
-        # Get TON balance
-        ton_balance = await self.get_balance()
-        balances["TON"] = ton_balance
-
-        # Get jetton balances
-        for token_name, token_address in config.TOKENS.items():
-            if token_name != "TON":
-                try:
-                    balance = await self.get_jetton_balance(token_address, token_name)
-                    if balance > 0:
-                        balances[token_name] = balance
-                except:
-                    pass
-
+        """Read a complete snapshot, or propagate the lookup failure."""
+        balances = {"TON": await self.get_balance(strict=True)}
+        for token, decimals in config.TOKEN_DECIMALS.items():
+            amount = await self.get_jetton_balance_raw(config.TOKENS[token])
+            if amount > 0:
+                balances[token] = amount / 10**decimals
         return balances
 
     async def get_jetton_balance_raw(self, master):
@@ -159,7 +150,7 @@ class TonWallet:
             stack=[begin_cell().store_address(self.wallet.address).end_cell().begin_parse()])
         address = result[0].load_address()
         state = await self.client.get_account_state(address)
-        if state.state.type_ == "uninit":
+        if state.state.type_ in ("uninit", "uninitialized"):
             return 0
         if state.state.type_ != "active":
             raise ValueError("Jetton balance unavailable: account is not active")
