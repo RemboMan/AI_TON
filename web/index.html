@@ -63,6 +63,18 @@
       <span>STON.fi <strong id="stonfi">—</strong></span>
     </aside>
 
+    <section class="card diagnostics" id="pending-orders" hidden aria-labelledby="pending-heading">
+      <h2 id="pending-heading">Проверка отправленных заявок</h2>
+      <p>Откройте транзакцию и сверьте хеш, сумму и поступление на кошелёк. Пока подтверждение не получено, бот ждёт.</p>
+      <ul id="pending-list"></ul>
+    </section>
+
+    <section class="card history diagnostics" aria-labelledby="cycles-heading">
+      <h2 id="cycles-heading">Журнал решений и циклов</h2>
+      <p>Последние 20 циклов, включая пропущенные сделки.</p>
+      <ul id="cycle-list"></ul>
+    </section>
+
     <section class="card history" aria-labelledby="history-heading">
       <div class="history-head">
         <div>

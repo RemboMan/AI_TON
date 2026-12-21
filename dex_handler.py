@@ -45,8 +45,18 @@ def swap_payload(pool, recipient, minimum, native_amount=None):
 
 
 class DEXHandler:
+    rejection_messages = {
+        "Insufficient jetton balance": "Недостаточно токенов для продажи",
+        "Amount outside configured trading limits": "Сумма за пределами торговых лимитов",
+        "Unsupported jetton": "Токен не поддерживается",
+        "Pair must be TON/<jetton>": "Неверная торговая пара",
+        "Pool quote has no positive minimum output": "Котировка не дала положительный минимальный выход",
+        "Jetton wallet owner/master mismatch": "Адрес jetton-кошелька не прошёл проверку",
+    }
+
     def __init__(self, wallet):
         self.wallet = wallet
+        self.last_rejection = None
 
     async def get_jetton_wallet_address(self, jetton_master, owner_address):
         result = await self.wallet.client.run_get_method(
@@ -124,11 +134,13 @@ class DEXHandler:
         return token, raw
 
     async def execute_trade_dedust(self, token_pair, amount):
+        stage = "Пара или сумма покупки не прошла проверку"
         try:
             token, raw = self.validate_trade(token_pair, amount, "buy")
             if not config.ENABLE_REAL_TRADING:
                 print("[SIMULATION] Buy validated; no transaction sent")
                 return True
+            stage = "Не удалось получить котировку или проверить контракты DeDust"
             master = config.TOKENS[token]
             pool = await self.get_dedust_pool_address(master)
             vault = await self.get_dedust_vault()
@@ -139,27 +151,34 @@ class DEXHandler:
                 'input_raw': raw, 'minimum_output_raw': minimum,
                 'jetton_wallet': await self.get_jetton_wallet_address(master, self.wallet.wallet.address.to_str()),
             }
+            stage = "Кошелёк отклонил отправку или сеть не ответила"
             await self.wallet.send_transaction(
                 destination=vault, amount=float(Decimal(str(amount)) + Decimal(config.BUY_GAS)),
                 payload=payload)
             print("[OK] Buy submitted; on-chain swap not confirmed")
             return True
         except Exception as exc:
+            self.last_rejection = self.rejection_messages.get(str(exc), stage)
             print(f"[X] DeDust buy not completed: {exc}")
             return False
 
     async def sell_token_dedust(self, token_pair, token_amount):
+        stage = "Пара или сумма продажи не прошла проверку"
         try:
             if not config.ENABLE_REAL_TRADING:
                 self.validate_trade(token_pair, token_amount, "sell")
                 print("[SIMULATION] Sell validated; no transaction sent")
                 return True
+            self.validate_trade(token_pair, token_amount, "sell")
+            stage = "Не прошла проверка jetton-баланса, котировки или газа продажи"
             jetton_wallet, raw, vault, payload, estimate = await self.prepare_sell(token_pair, token_amount)
+            stage = "Кошелёк отклонил отправку или сеть не ответила"
             await self.send_jetton_transfer(
                 jetton_wallet, raw, vault, estimate.forward_nano, payload, estimate)
             print("[OK] Sell submitted; on-chain swap not confirmed")
             return True
         except Exception as exc:
+            self.last_rejection = self.rejection_messages.get(str(exc), stage)
             print(f"[X] DeDust sell not completed: {exc}")
             return False
 
@@ -194,7 +213,9 @@ class DEXHandler:
         return jetton_wallet, raw, vault, payload, estimate
 
     async def execute_trade(self, decision: Dict):
+        self.last_rejection = None
         if decision.get("action") != "trade" or decision.get("dex") != "dedust":
+            self.last_rejection = "Неподдерживаемое действие или DEX"
             print("[X] Invalid trade action or DEX")
             return False
         kind = decision.get("type")
@@ -203,4 +224,5 @@ class DEXHandler:
         if kind == "sell":
             return await self.sell_token_dedust(decision.get("token_pair", ""), decision.get("amount", 0))
         print("[X] Invalid trade type")
+        self.last_rejection = "Неподдерживаемый тип сделки"
         return False

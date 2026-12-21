@@ -20,6 +20,64 @@ let poll;
 let sendingCommand = false;
 let trades = [];
 let lastJournal = "";
+let lastCycles = "";
+
+const stages = {
+  confirmation: "Подтверждение", balance: "Баланс", market: "Рынок",
+  gemini: "Gemini", execution: "Исполнение",
+};
+
+function renderDiagnostics(data) {
+  byId("pending-orders").hidden = !data.pending_orders.length;
+  byId("pending-list").replaceChildren(...data.pending_orders.map((order) => {
+    const item = document.createElement("li");
+    const age = order.age_seconds == null ? "время отправки неизвестно" : number(order.age_seconds) + " с ожидания";
+    item.textContent = [order.pair || "Заявка", age, order.needs_review ? "Нужна ручная сверка" : "Ожидает подтверждения"].join(" · ");
+    const check = document.createElement("span");
+    const result = order.check_result === "error" ? "Ошибка TonAPI" : "Окончательного результата пока нет";
+    check.textContent = order.checked_at ? dateLabel(order.checked_at) + " · " + result : "Проверка ещё не выполнялась в этом запуске";
+    item.append(check);
+    if (order.expired) {
+      const expiry = document.createElement("span");
+      expiry.textContent = "Срок подписи истёк. Проверьте, успела ли сеть принять заявку.";
+      item.append(expiry);
+    }
+    if (order.message_hash) {
+      const link = document.createElement("a");
+      link.href = "https://tonviewer.com/transaction/" + order.message_hash;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Проверить хеш в Tonviewer";
+      item.append(link);
+    }
+    return item;
+  }));
+  const encoded = JSON.stringify(data.cycles);
+  if (encoded === lastCycles) return;
+  lastCycles = encoded;
+  const items = data.cycles.map((cycle) => {
+    const item = document.createElement("li");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = [dateLabel(cycle.timestamp), stages[cycle.stage], cycle.result].filter(Boolean).join(" · ");
+    details.append(summary);
+    const action = { hold: "Удерживать", buy: "Купить", sell: "Продать" }[cycle.type || cycle.action];
+    for (const value of [[action, cycle.token_pair, cycle.amount].filter(Boolean).join(" "), cycle.reasoning, cycle.detail]) {
+      if (!value) continue;
+      const line = document.createElement("span");
+      line.textContent = value;
+      details.append(line);
+    }
+    item.append(details);
+    return item;
+  });
+  if (!items.length) {
+    const item = document.createElement("li");
+    item.textContent = "Циклов пока нет";
+    items.push(item);
+  }
+  byId("cycle-list").replaceChildren(...items);
+}
 
 function dateLabel(value) {
   const date = new Date(value);
@@ -138,6 +196,7 @@ function render(data) {
   control.dataset.action = data.state === "paused" ? "resume" : "pause";
   control.textContent = data.state === "paused" ? "Продолжить" : "Пауза";
   trades = data.trades;
+  renderDiagnostics(data);
   renderJournal();
 }
 

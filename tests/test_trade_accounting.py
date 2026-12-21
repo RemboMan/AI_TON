@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from trade_logger import TradeLogger
 from main import TonAIBot, run_cli
+from cycle_journal import CycleJournal
 from pytoniq_core import Address, begin_cell
 from wallet import TonWallet
 
@@ -174,6 +175,7 @@ class BotTrackingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.bot = object.__new__(TonAIBot)
         self.bot.trade_logger = TradeLogger(Path(directory.name) / 'trades.json')
+        self.bot.cycle_journal = CycleJournal(Path(directory.name) / 'cycles.json')
         self.bot.wallet = SimpleNamespace(
             wallet=SimpleNamespace(address=SimpleNamespace(to_str=lambda: 'test-owner')),
             get_all_balances=AsyncMock(return_value={'TON': 1, 'STON': 1}))
@@ -191,6 +193,15 @@ class BotTrackingTests(unittest.IsolatedAsyncioTestCase):
             await self.bot.run_cycle()
         self.bot.wallet.get_all_balances.assert_not_awaited()
         self.bot.dex_handler.execute_trade.assert_not_awaited()
+        self.assertEqual(self.bot.cycle_journal.entries[-1]['stage'], 'confirmation')
+
+    async def test_hold_is_recorded_separately_from_trade_history(self):
+        self.bot.ai_trader.make_decision.return_value = {"action": "hold", "reasoning": "Wait"}
+        await self.bot.run_cycle()
+        entries = CycleJournal(self.bot.cycle_journal.path).entries
+        self.assertEqual(entries[-1]["action"], "hold")
+        self.assertEqual(entries[-1]["reasoning"], "Wait")
+        self.assertFalse(self.bot.trade_logger.trades)
 
     async def test_rpc_failure_keeps_snapshot_and_successful_zero_replaces_it(self):
         self.bot.balances = {'TON': 1, 'STON': 1}

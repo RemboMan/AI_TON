@@ -11,6 +11,8 @@ ENV/
 *.log
 trades.json
 trades.json.tmp
+/cycles.json
+/cycles.json.tmp
 .DS_Store
 *.swp
 *.swo

@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+from cycle_journal import CycleJournal
 from wallet import TonWallet
 from market_data import MarketData
 from ai_trader import AITrader
@@ -17,6 +18,8 @@ class TonAIBot:
         self.ai_trader = AITrader()
         self.dex_handler = None
         self.trade_logger = TradeLogger()
+        self.cycle_journal = CycleJournal()
+        self.confirmation_checks = {}
         self.running = False
         self.balances = {}
         self.balances_at = None
@@ -40,6 +43,20 @@ class TonAIBot:
         print("[OK] Bot initialized successfully\n")
 
     async def run_cycle(self):
+        entry = {"timestamp": datetime.now().astimezone().isoformat(), "stage": "confirmation"}
+        try:
+            result = await self._run_cycle(entry)
+        except asyncio.CancelledError:
+            entry["result"] = "Цикл прерван при остановке"
+            raise
+        else:
+            entry["result"] = result
+            return result
+        finally:
+            if hasattr(self, "cycle_journal"):
+                self.cycle_journal.append(entry)
+
+    async def _run_cycle(self, entry):
         """Run one trading cycle"""
         print(f"\n{'=' * 60}")
         print(f"[CYCLE] Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -50,6 +67,7 @@ class TonAIBot:
             if self.trade_logger.pending():
                 print("[WAIT] Previous transaction is still unconfirmed; skipping new orders")
                 return "Ожидается подтверждение транзакции"
+            entry["stage"] = "balance"
             try:
                 all_balances = await self.wallet.get_all_balances()
             except Exception as exc:
@@ -86,6 +104,7 @@ class TonAIBot:
 
             # Get market data
             print("[MARKET] Fetching market data...")
+            entry["stage"] = "market"
             market_overview = await self.market_data.get_market_overview()
             self.market_pools = {
                 name: market["pools_count"]
@@ -94,6 +113,7 @@ class TonAIBot:
 
             # AI makes decision (pass all balances)
             print("[AI] Analyzing market...")
+            entry["stage"] = "gemini"
             decision = await asyncio.get_running_loop().run_in_executor(
                 None, self.ai_trader.make_decision, ton_balance, market_overview, jetton_balances
             )
@@ -102,8 +122,14 @@ class TonAIBot:
                 print("[X] AI failed to make decision, skipping cycle")
                 return "Gemini не вернул торговое решение"
 
+            for key in ("action", "type", "token_pair", "amount", "reasoning"):
+                value = decision.get(key)
+                if value is not None:
+                    entry[key] = str(value)[:1000]
+
             # Execute decision
             if decision["action"] == "trade":
+                entry["stage"] = "execution"
                 print("\n[TRADE] Executing trade...")
                 trade_record = {
                     "timestamp": datetime.now().isoformat(),
@@ -134,6 +160,7 @@ class TonAIBot:
                     print("[OK] Trade simulated")
                     return "Сделка симулирована"
                 else:
+                    entry["detail"] = getattr(self.dex_handler, "last_rejection", None)
                     self.trade_logger.log_trade(dict(trade_record, status='failed'))
                     print("[X] Trade failed")
                     return "Сделка завершилась ошибкой"
@@ -150,18 +177,25 @@ class TonAIBot:
             return "Ошибка цикла. Подробности в терминале"
 
     async def reconcile_pending(self):
+        if not hasattr(self, "confirmation_checks"):
+            self.confirmation_checks = {}
         for record in self.trade_logger.pending():
+            message_hash = record["message_hash"]
+            checked_at = datetime.now().astimezone().isoformat()
             try:
                 fill = await fetch_confirmation(record)
                 if fill is None:
+                    self.confirmation_checks[message_hash] = {"checked_at": checked_at, "result": "pending"}
                     continue
                 updated = self.trade_logger.update_trade(record['id'], fill)
+                self.confirmation_checks.pop(message_hash, None)
                 print(f"[CHAIN] {fill['status']}: {fill['transaction_hash']}")
                 if fill['status'] == 'confirmed':
                     pnl = updated.get('realized_pnl_nano')
                     if record['type'] == 'sell':
                         print(f"[PNL] {ton(pnl) + ' TON' if pnl is not None else 'unknown acquisition cost'}")
             except Exception as exc:
+                self.confirmation_checks[message_hash] = {"checked_at": checked_at, "result": "error"}
                 print(f"[WAIT] Cannot confirm previous transaction: {exc}")
 
     async def run(self):

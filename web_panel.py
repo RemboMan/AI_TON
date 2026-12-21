@@ -4,6 +4,8 @@ import asyncio
 import csv
 import io
 import os
+import re
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -15,6 +17,27 @@ from trade_logger import record_status, ton
 ASSETS = Path(__file__).with_name("web")
 TRADE_FIELDS = ("timestamp", "logged_at", "type", "token_pair", "amount", "dex", "reasoning")
 STARTUP_STATUS = web.AppKey("startup_status", dict)
+PENDING_REVIEW_SECONDS = 300
+
+
+def pending_details(record, check, now, *, demo=False):
+    try:
+        submitted_at = datetime.fromisoformat(record.get("logged_at") or record["timestamp"])
+        age_seconds = max(0, int(now.timestamp() - submitted_at.timestamp()))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        age_seconds = None
+    expires_at = record.get("expires_at")
+    expired = type(expires_at) is int and expires_at <= now.timestamp()
+    message_hash = record["message_hash"]
+    return {
+        "pair": record.get("token_pair"),
+        "age_seconds": age_seconds,
+        "expired": expired,
+        "needs_review": expired or (age_seconds is not None and age_seconds >= PENDING_REVIEW_SECONDS),
+        "checked_at": check.get("checked_at"),
+        "check_result": check.get("result"),
+        "message_hash": message_hash if not demo and re.fullmatch(r"[a-fA-F0-9]{64}", str(message_hash)) else None,
+    }
 
 
 def trade_details(record):
@@ -85,6 +108,10 @@ def make_app(bot, port, *, demo=False):
             raise web.HTTPBadRequest(text="Unknown statistics period")
         stats = bot.trade_logger.get_stats(session=scope == "session")
         pnl = stats["realized_pnl_nano"]
+        pending = bot.trade_logger.pending()
+        checks = getattr(bot, "confirmation_checks", {})
+        journal = getattr(bot, "cycle_journal", None)
+        now = datetime.now().astimezone()
         return web.json_response({
             "state": state,
             "real_trading": not demo and config.ENABLE_REAL_TRADING,
@@ -109,7 +136,10 @@ def make_app(bot, port, *, demo=False):
                 "pnl_ton": ton(pnl) if pnl is not None else None,
                 "unknown_pnl_sales": stats["unknown_pnl_sales"],
             },
-            "pending": len(bot.trade_logger.pending()),
+            "pending": len(pending),
+            "pending_orders": [pending_details(record, checks.get(record["message_hash"], {}), now, demo=demo)
+                               for record in pending],
+            "cycles": list(reversed(journal.entries[-20:])) if journal else [],
             "trades": trades,
         })
 

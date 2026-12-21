@@ -59,6 +59,12 @@ button:disabled { opacity: .56; cursor: default; }
 .history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .history-tools a, details a { color: var(--green); }
 .trade-detail { display: block; }
+.diagnostics { padding: 14px 18px; margin: 12px 0; }
+.diagnostics h2 { margin: 0 0 6px; }
+.diagnostics ul { padding-left: 1.3em; margin-bottom: 0; }
+.diagnostics li { padding: 4px 0; overflow-wrap: anywhere; }
+.diagnostics a { color: var(--green); }
+.diagnostics span { display: block; }
 .positive { color: #166446; }
 .negative, #notice { color: #8a3029; }
 #notice:not(:empty) { margin-top: 12px; }

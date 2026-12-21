@@ -11,6 +11,23 @@ from web_panel import make_app
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_incident_exposes_cached_balance_pending_status_and_cycles(self):
+        with TemporaryDirectory() as directory:
+            bot = demo_state(Path(directory) / "trades.json", incident=True)
+            async with TestClient(TestServer(make_app(bot, 3000, demo=True))) as client:
+                async with client.get("/api/status", headers={"Host": "127.0.0.1:3000"}) as response:
+                    self.assertEqual(response.status, 200)
+                    data = await response.json()
+            self.assertTrue(data["balances_unavailable"])
+            self.assertEqual(data["balances"]["TON"], 1.271)
+            order = data["pending_orders"][0]
+            self.assertTrue(order["expired"])
+            self.assertTrue(order["needs_review"])
+            self.assertGreaterEqual(order["age_seconds"], 300)
+            self.assertEqual(order["check_result"], "error")
+            self.assertIsNone(order["message_hash"])
+            self.assertEqual([row["stage"] for row in data["cycles"]], ["balance", "gemini"])
+
     async def test_demo_shows_confirmed_amounts_costs_and_session(self):
         with TemporaryDirectory() as directory:
             bot = demo_state(Path(directory) / "trades.json")
