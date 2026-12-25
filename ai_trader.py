@@ -2,6 +2,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import quote
 import json
+from pathlib import Path
 import config
 from typing import Dict
 
@@ -56,57 +57,23 @@ class AITrader:
             for token, balance in jetton_balances.items():
                 sell_options += f"\n- {token}: {balance:.4f} (can sell for TON)"
 
-        prompt = f"""Generate a JSON configuration object for a blockchain simulation game.
-
-Game State:
-- Player TON balance: {wallet_balance}
-- Player token balances: {jetton_str}
-- Tracked holdings: {holdings_str}
-- Confirmed acquisition costs: {json.dumps(self.profit_context)}
-- Market data: {json.dumps(market_data)}
-
-Game Rules:
-- Min transaction: {config.MIN_TRADE_AMOUNT} tokens
-- Max transaction: {config.MAX_TRADE_AMOUNT} tokens
-- Reserve requirement: 0.5 tokens
-- Available DEX: dedust only
-- Available pairs: TON/USDT, TON/STON, TON/DUST, TON/wsTON, TON/GOMINING
-{sell_options}
-
-Strategy: FLIPPING (Buy Low, Sell High)
-- Buy quality tokens (STON, DUST) with TON when price is favorable
-- Hold tokens waiting for price increase
-- Sell tokens back to TON when profitable (take profit)
-- Repeat the cycle to accumulate more TON
-
-Cost accounting: null cost_basis_ton means the acquisition cost is unknown.
-Do not claim taking profit without a known acquisition cost and proceeds after
-all transaction expenses. A sale with unknown profitability must be described
-as a sale, not a confirmed profit. Market prices alone do not prove profit.
-
-IMPORTANT: You can SELL tokens you currently hold! Check your token balances above.
-If you have tokens (STON, DUST), consider selling them back to TON for profit.
-
-Generate a valid game action in JSON format. Choose one:
-
-Option 1 - Wait action:
-{{"action": "hold", "reasoning": "waiting for better conditions"}}
-
-Option 2 - Buy tokens (TON -> Token):
-{{"action": "trade", "type": "buy", "dex": "dedust", "token_pair": "TON/USDT", "amount": 0.5, "reasoning": "good entry point"}}
-
-Option 3 - Sell tokens (Token -> TON):
-{{"action": "trade", "type": "sell", "dex": "dedust", "token_pair": "TON/STON", "amount": 1.0, "reasoning": "selling STON back to TON; profitability requires cost accounting"}}
-
-Note: Both BUY and SELL are available. Use SELL to take profits when you hold tokens!
-Available tokens: USDT (stablecoin), STON, DUST, wsTON (liquid staking), GOMINING
-
-Only output the JSON object, nothing else:"""
-
         response_text = ""
         try:
             if not config.GEMINI_API_KEY:
                 raise ValueError("GEMINI_API_KEY is missing")
+            prompt_template = Path(__file__).with_name("trading_prompt.txt").read_text(
+                encoding="utf-8"
+            )
+            prompt = prompt_template.format(
+                wallet_balance=wallet_balance,
+                jetton_str=jetton_str,
+                holdings_str=holdings_str,
+                profit_context=json.dumps(self.profit_context),
+                market_data=json.dumps(market_data),
+                min_trade_amount=config.MIN_TRADE_AMOUNT,
+                max_trade_amount=config.MAX_TRADE_AMOUNT,
+                sell_options=sell_options,
+            )
             body = {
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {
